@@ -694,13 +694,32 @@ function pvHtml(){
   const rw=H.map(f=>`<tr><td>${fd(f.dt)}</td><td>${esc(f.pi||'')}${f.ni?'<br><small>'+tr('refSh')+': '+esc(f.ni)+'</small>':''}</td><td>${esc(f.pf||'')}${f.nf?'<br><small>'+tr('refSh')+': '+esc(f.nf)+'</small>':''}</td><td>${f.hi||''}</td><td>${f.hf||''}</td><td>${f.amp!=null?dur(f.amp):''}</td><td>${f.ki||''}</td><td>${f.kf||''}</td><td>${f.km!=null?f.km:''}</td><td>${esc(f.ob||'')}</td></tr>`).join('');
   return `<h1>${tr('pvTitle')}</h1><p>${tr('pvPeriod')}: ${per} · ${tr('pvGen')} ${fd(today())}</p><p>${tr('pvDays')}: <b>${n}</b> · ${tr('pvKm')}: <b>${tot} km</b></p><table><tr>${tr('pvTh').map(x=>'<th>'+x+'</th>').join('')}</tr>${rw}</table>`;
 }
+/* ===== Exportar / partilhar: Capacitor (Android/iOS) ou navegador ===== */
+const isNativo=()=>{try{return !!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())}catch(e){return false}};
+const capPlug=n=>{try{return window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins[n]||null}catch(e){return null}};
+function toB64(str){const by=new TextEncoder().encode(String(str));let bin='';for(let i=0;i<by.length;i+=0x8000)bin+=String.fromCharCode.apply(null,by.subarray(i,i+0x8000));return btoa(bin)}
+const cancelou=e=>!!e&&(e.name==='AbortError'||/cancel/i.test(String(e.message||e)));
+async function exportarArquivoNativo(nomeArquivo,base64Data,mimeType){
+  if(isNativo()){
+    const FS=capPlug('Filesystem'),SH=capPlug('Share');
+    if(!FS||!SH)throw new Error('plugin');
+    const result=await FS.writeFile({path:nomeArquivo,data:base64Data,directory:'CACHE'});
+    await SH.share({title:nomeArquivo,url:result.uri});
+    return 'native';
+  }
+  const bin=atob(base64Data),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([u8],{type:mimeType}));a.download=nomeArquivo;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  return 'web';
+}
 async function saveF(fn,data,type){
-  let D=null;
-  try{D=window.claude?await claude.use('downloads'):null}catch(e){}
   try{
+    if(isNativo()){await exportarArquivoNativo(fn,toB64(data),String(type).split(';')[0]);setMsg('#xh',()=>tr('fileReady',fn));return}
+    let D=null;
+    try{D=window.claude?await claude.use('downloads'):null}catch(e){}
     if(D){await D.save({filename:fn,data});setMsg('#xh',()=>tr('fileReady',fn))}
-    else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=fn;document.body.appendChild(a);a.click();a.remove();setMsg('#xh',()=>tr('dlStarted',fn))}
-  }catch(e){setMsg('#xh',()=>tr(e&&e.code==='declined'?'saveCancel':'saveFail'))}
+    else{await exportarArquivoNativo(fn,toB64(data),String(type).split(';')[0]);setMsg('#xh',()=>tr('dlStarted',fn))}
+  }catch(e){setMsg('#xh',()=>cancelou(e)||(e&&e.code==='declined')?tr('saveCancel'):tr('saveFail'))}
 }
 $('#csv').onclick=()=>{
   if(!H.length){setMsg('#xh',()=>tr('noSheets'));return}
@@ -714,13 +733,20 @@ $('#pdf').onclick=()=>{
   let pv=$('#pv');if(!pv){pv=document.createElement('div');pv.id='pv';document.body.appendChild(pv)}
   pv.innerHTML=`<div class='tb'><button id='p1'>${tr('pvPrint')}</button><button id='p2'>${tr('pvHtml')}</button><button id='p3'>${tr('pvClose')}</button></div><p class='pn'>${tr('pvNote')}</p>`+pvHtml();
   pv.classList.add('on');pv.scrollTop=0;
-  $('#p1').onclick=()=>{try{window.print()}catch(e){}};
+  $('#p1').onclick=()=>{if(isNativo()){$('#p2').click();return}try{window.print()}catch(e){}};
   $('#p2').onclick=()=>saveF(tr('fnHtml')+today()+'.html','<!DOCTYPE html><html lang="'+LOC[LG]+'"><head><meta charset="utf-8"><title>'+tr('pvDocT')+'</title><style>'+PCSS+'</style></head><body>'+pvHtml()+'</body></html>','text/html;charset=utf-8');
   $('#p3').onclick=()=>pv.classList.remove('on');
-  setTimeout(()=>{try{window.print()}catch(e){}},400);
+  if(!isNativo())setTimeout(()=>{try{window.print()}catch(e){}},400);
 };
 $('#sh').onclick=async()=>{
   const t=$('#rep').value;
+  if(isNativo()){
+    const SH=capPlug('Share');
+    if(!SH){setMsg('#xh',()=>tr('shareNo'));return}
+    try{await SH.share({title:tr('shareTitle'),text:t});setMsg('#xh',()=>'')}
+    catch(e){setMsg('#xh',()=>cancelou(e)?'':tr('shareFail'))}
+    return;
+  }
   if(!navigator.share){setMsg('#xh',()=>tr('shareNo'));return}
   try{await navigator.share({title:tr('shareTitle'),text:t});setMsg('#xh',()=>'')}
   catch(e){setMsg('#xh',()=>(e&&e.name==='AbortError')?'':tr('shareFail'))}
